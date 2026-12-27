@@ -1,5 +1,10 @@
 # HackIOS
 
+![iOS version](https://img.shields.io/badge/iOS%20version-27-007AFF?style=flat-square&logo=apple&logoColor=white)
+![Progress](https://img.shields.io/badge/progress-25%25-orange?style=flat-square)
+![Stage](https://img.shields.io/badge/stage-alpha-red?style=flat-square)
+![Author](https://img.shields.io/badge/author-s10e--hype-blue?style=flat-square&logo=github&logoColor=white)
+
 **Bringing native Darwin and iOS to Samsung Exynos hardware.**
 
 HackIOS is an experimental operating system porting project focused on adapting Apple's Darwin and iOS software stack to non-Apple hardware.
