@@ -4,6 +4,9 @@
 [![Progress](https://img.shields.io/badge/progress-0%25-orange?style=flat-square)](TODO.md)
 ![Stage](https://img.shields.io/badge/stage-alpha-red?style=flat-square)
 ![Author](https://img.shields.io/badge/author-s10e--hype-blue?style=flat-square&logo=github&logoColor=white)
+![XNU](https://img.shields.io/badge/XNU-12377.121.6-1a1a1a?style=flat-square&logo=apple&logoColor=white)
+![Target](https://img.shields.io/badge/SM--G988B-S20%20Ultra%205G-555555?style=flat-square)
+[![CI](https://github.com/s10ehype/HackIOS-sm988b/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/s10ehype/HackIOS-sm988b/actions/workflows/ci.yml)
 
 **Bringing native Darwin and iOS to Samsung Exynos hardware.**
 
@@ -32,6 +35,15 @@ The project is focused on an experimental iOS 27 port based on **XNU 12377.121.6
 - ARM64 pointer authentication compatibility research
 - Experimental bootloader and kernel integration
 - iOS system image and userspace adaptation
+
+### Architecture overview
+
+```mermaid
+flowchart TD
+    A["Samsung Galaxy S20 Ultra 5G - SM-G988B (Exynos 990)"] -->|"power on"| B["UEFI loader (xnuloader)"]
+    B -->|"loads and starts"| C["XNU 12377.121.6 kernel + Exynos 990 / z3s drivers"]
+    C -->|"starts after kernel boot"| D["iOS 27 system image and userspace (in progress)"]
+```
 
 ### Development status
 
