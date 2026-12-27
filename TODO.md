@@ -7,6 +7,8 @@ Progress: **0 / 15 = 0%**. Update the badge value in `README.md` when you check 
 
 Plan and first build steps: [iOS 27 port plan](docs/porting/ios27-z3s-plan.md).
 
+Active HackIOS development is at the repository root. The legacy Jesvi-iOS implementation is preserved in `reference/jesvi-ios/` and is not part of the active build.
+
 ## Milestones
 
 Nothing in these milestones is done yet. The repository holds no iOS 27 or XNU 12377.121.6 code at this time.

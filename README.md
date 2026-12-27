@@ -53,7 +53,27 @@ Host-side tests and successful compilation are separate from physical device com
 
 ### Legacy development
 
-The original iOS 16.5 / XNU 8796.121.2 implementation is preserved separately for reference and continued development.
+The original Jesvi-iOS implementation (iOS 16.5 / XNU 8796.121.2) is preserved in [`reference/jesvi-ios/`](reference/jesvi-ios/). It is kept for research and comparison only. See [REFERENCE.md](reference/jesvi-ios/REFERENCE.md) for its origin, upstream commit and attribution.
+
+## Project structure
+
+HackIOS is the active project at the repository root and uses its own build system. The reference code is not part of the active build.
+
+| Path | Purpose |
+|---|---|
+| [`build.sh`](build.sh), [`Makefile`](Makefile) | Active build entry points |
+| [`xnu/build/`](xnu/build) | XNU source fetch and baseline build scripts |
+| [`xnu/configs/`](xnu/configs) | XNU tag lock and build configuration |
+| [`platform/exynos990/z3s/`](platform/exynos990/z3s) | SM-G988B target profile |
+| [`docs/`](docs) | Architecture, build, hardware and porting docs |
+| [`tests/`](tests) | HackIOS layout and build-config tests |
+| [`reference/jesvi-ios/`](reference/jesvi-ios) | Preserved legacy Jesvi-iOS implementation |
+
+```sh
+./build.sh fetch-xnu   # fetch pinned upstream XNU xnu-12377.121.6
+./build.sh build-xnu   # build unmodified ARM64 DEVELOPMENT kernel
+./build.sh test        # layout and config tests
+```
 
 ### Disclaimer
 
