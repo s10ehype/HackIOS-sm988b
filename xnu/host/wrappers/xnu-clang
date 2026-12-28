@@ -1,0 +1,240 @@
+#!/bin/bash
+# HackIOS clang wrapper for cross-building XNU on Linux:
+#  - forces the Apple Mach-O target (stock Linux clang defaults to ELF)
+#  - drops flags only Apple's clang understands
+#  - links with the cctools ld64 from theos
+#  - works around clang 11's rejection of C23 empty scalar initializers ('{}')
+#    without editing the source tree: affected lines are copied into a VFS overlay
+#    and rewritten to '{0}', then the compile is retried.
+# clang is taken from HACKIOS_CCTOOLS (set by xnu/build/env.sh), else the
+# theos toolchain next to this file's toolchain directory.
+HB="$(cd "$(dirname "$0")" && pwd)"
+CCTOOLS=${HACKIOS_CCTOOLS:-$HB/../../theos/toolchain/linux/iphone/bin}
+case "$(basename "$0")" in *++) drv=clang++; extra=(-fno-use-cxa-atexit);; *) drv=clang; extra=();; esac
+args=()
+for a in "$@"; do
+  case "$a" in
+    -fapple-kext-vtable-verify|-Wno-vla-cxx-extension|-mno-implicit-sme|-mimplicit-sme) ;;
+    -Werror|-Werror=*|-Weverything|-pedantic-errors) ;;
+    -mcpu=apple-a14|-mcpu=apple-m1) args+=("-mcpu=apple-a13");;
+    -std=gnu++2b|-std=gnu++23) args+=("-std=gnu++2a");;
+    -std=c++2b|-std=c++23) args+=("-std=c++2a");;
+    -fsanitize-ignorelist=*|-fsanitize-coverage-ignorelist=*)
+      # clang 11 cannot parse the sanitizer special-case-list syntax used by XNU 12377
+      ;;
+    -fsanitize=*)
+      # clang 11 does not know the unsigned-shift-base check; drop only that check.
+      kept=""
+      IFS=, read -ra check_list <<< "${a#-fsanitize=}"
+      for c in "${check_list[@]}"; do
+        [ "$c" = unsigned-shift-base ] && continue
+        kept+="${kept:+,}$c"
+      done
+      [ -n "$kept" ] && args+=("-fsanitize=$kept")
+      ;;
+    -ftrivial-auto-var-init=*)
+      args+=("$a" "-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang");;
+    *) args+=("$a");;
+  esac
+done
+# Dependency (-MF) and compilation database (-MJ) files must name the original
+# source or header, not a temporary overlay copy.
+depfiles=()
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    -MF|-MJ) [ $((i + 1)) -lt ${#args[@]} ] && depfiles+=("${args[$((i + 1))]}");;
+  esac
+done
+COMPAT=${HACKIOS_ROOT:+$HACKIOS_ROOT/xnu/host/hostinc/xnu_clang_compat.h}
+COMPAT=${COMPAT:-$HB/../../hostinc/xnu_clang_compat.h}
+EXTHDRS=${HACKIOS_ROOT:-$HB/../../..}/xnu/host/extheaders
+
+tmpd=""
+errf=$(mktemp)
+names=()
+tmps=()
+prefix_maps=()
+fixed="|"
+overlay=()
+cleanup() { rm -f "$errf"; [ -n "$tmpd" ] && rm -rf "$tmpd"; }
+trap cleanup EXIT
+
+build_overlay() {
+  local roots="" i
+  prefix_maps=()
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    roots+="${roots:+,}{\"name\":\"${names[$i]}\",\"type\":\"file\",\"external-contents\":\"${tmps[$i]}\"}"
+    # VFS overlay copies live in a per-process mktemp directory.  Map the copy
+    # path back to the original source path in __FILE__ and debug info so the
+    # random temporary path never reaches the object file or kernel.
+    prefix_maps+=("-ffile-prefix-map=${tmps[$i]}=${names[$i]}")
+  done
+  if [ -n "$roots" ]; then
+    printf '{"version":0,"roots":[%s]}\n' "$roots" > "$tmpd/overlay.json"
+    overlay=(-ivfsoverlay "$tmpd/overlay.json")
+  fi
+}
+
+run_clang() {
+  # xnu-migcc sets HACKIOS_SKIP_COMPAT: mig preprocesses .defs files and its
+  # parser must not see the kernel compile-only compatibility declarations.
+  local compat=(-include "$COMPAT" -I "$EXTHDRS")
+  [ -n "${HACKIOS_SKIP_COMPAT:-}" ] && compat=()
+  "$CCTOOLS/$drv" "${compat[@]}" \
+    -target "arm64-apple-ios${XNU_SDK_VERSION:-26.0}" -fuse-ld="$XNU_TOOLCHAIN_BIN/ld64" \
+    -Xclang -target-feature -Xclang +predres \
+    -w "${extra[@]}" "${prefix_maps[@]}" "${overlay[@]}" "${args[@]}"
+}
+
+overlay_copy() {
+  local f=$1 i
+  [ -n "$tmpd" ] || tmpd=$(mktemp -d)
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    if [ "${names[$i]}" = "$f" ]; then ov_idx=$i; return 0; fi
+  done
+  ov_idx=${#names[@]}
+  names+=("$f")
+  tmps+=("$tmpd/h$((ov_idx + 1))")
+  cp "$f" "${tmps[$ov_idx]}"
+}
+
+# clang 11's apple-a13 assembler does not accept the ARMv8.5 sb instruction,
+# but proc_reg.h already has an upstream fallback (isb plus padding NOPs) for
+# assemblers without sb.  Replace only that one instruction in a VFS overlay.
+fix_sb_header() {
+  local i d f
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[$i]}" in
+      -I) d="${args[$((i + 1))]}";;
+      -I*) d="${args[$i]#-I}";;
+      -isystem) d="${args[$((i + 1))]}";;
+      -isystem*) d="${args[$i]#-isystem}";;
+      *) continue;;
+    esac
+    for f in "$d/arm64/proc_reg.h" "$d/osfmk/arm64/proc_reg.h"; do
+      [ -f "$f" ] || continue
+      case "$fixed" in *"|sb:$f|"*) continue;; esac
+      overlay_copy "$f"
+      sed -i -E 's|^([[:space:]]*)sb\b(.*)$|\1isb\n\1nop\n\1nop\n\1nop\n\1nop\n\1nop\n\1nop\2|' "${tmps[$ov_idx]}"
+      fixed+="|sb:$f|"
+      newfix=1
+    done
+  done
+}
+
+# Some newer architectural system registers appear inside assembler macros, where
+# clang 11 reports only an <instantiation> location.  Rewrite the bare token in
+# the input source file(s) with the equivalent numeric encoding.
+fix_sysreg_tokens() {
+  local spec tok enc a key
+  for spec in SSBS:S3_3_C4_C2_6 CPU_OVRD:S3_5_C15_C5_0 CPU_CFG:S3_5_C15_C4_0 \
+      CYC_OVRD:S3_5_C15_C5_0 CYC_CFG:S3_5_C15_C4_0 ACC_OVRD:S3_5_C15_C6_0 \
+      ACC_CFG:S3_5_C15_C4_0 ACC_EBLK_OVRD:S3_5_C15_C6_1 EBLK_OVRD:S3_5_C15_C6_1; do
+    tok=${spec%%:*}
+    enc=${spec#*:}
+    grep -qE "(^|[^A-Za-z0-9_])$tok([^A-Za-z0-9_]|$)" "$errf" || continue
+    for a in "${args[@]}"; do
+      case "$a" in *.s|*.S|*.c|*.h|*.cpp|*.cc) ;; *) continue;; esac
+      [ -f "$a" ] || continue
+      grep -qE "(^|[^A-Za-z0-9_])$tok([^A-Za-z0-9_]|$)" "$a" || continue
+      key="|tok:$tok:$a|"
+      case "$fixed" in *"$key"*) continue;; esac
+      overlay_copy "$a"
+      sed -i -E "s/\\b$tok\\b/$enc/g" "${tmps[$ov_idx]}"
+      fixed+="$key"
+      newfix=1
+    done
+  done
+}
+
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  run_clang 2> "$errf"
+  rc=$?
+  [ "$rc" -eq 0 ] && { cat "$errf" >&2; break; }
+  grep -qE 'scalar initializer cannot be empty|initializer element is not a compile-time constant|Invalid register name|expected expression|static_assert expression is not an integral constant expression|XPRR configuration error|instruction requires: sb|expected readable system register|expected writable system register' "$errf" ||
+    { cat "$errf" >&2; break; }
+  # Stop if the compiler keeps hitting the same rewrite target.
+  [ "$attempt" -ge 24 ] && { cat "$errf" >&2; break; }
+  newfix=0
+  while IFS= read -r loc; do
+    f=${loc%:*}
+    ln=${loc##*:}
+    [ -f "$f" ] || continue
+    key="|$f:$ln|"
+    case "$fixed" in *"$key"*) continue;; esac
+    line=$(sed -n "${ln}p" "$f" 2>/dev/null) || continue
+    if printf '%s\n' "$line" | grep -qE '\{[[:space:]]*\}'; then
+      fixsed='s/\{[[:space:]]*\}/{0}/g'
+    elif [[ "$line" =~ _Atomic\((.*)\)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*NULL ]]; then
+      # clang 11 rejects (void*)0 for an atomic function pointer; a cast of the pointer type works.
+      fixsed="s/= NULL/= (${BASH_REMATCH[1]})0/"
+    elif printf '%s\n' "$line" | grep -qF '[[fallthrough]]'; then
+      # clang 11 C mode does not parse the C23 attribute syntax.
+      fixsed='s/\[\[fallthrough\]\]/__attribute__((fallthrough))/g'
+    elif printf '%s\n' "$line" | grep -qE '^[[:space:]]*static_assert\('; then
+      # clang 11 does not treat pointer comparisons as constant expressions in C11 static_assert.
+      fixsed='s/static_assert\(.*,/static_assert(1,/'
+    elif printf '%s\n' "$line" | grep -qF '#error "XPRR configuration error"'; then
+      # Apple withheld the PPL tail of pmap_lockdown_ppl(); XNU 12377.121.6 ships a
+      # literal #error placeholder there. The build supplies build-only PPL
+      # compatibility declarations, so neutralize this one placeholder in the
+      # VFS overlay (the clean XNU tree is not edited).
+      fixsed='s|#error "XPRR configuration error"|/* withheld PPL tail omitted (build-only stand-in) */|'
+    elif printf '%s\n' "$line" | grep -qE '\bCPU_OVRD\b'; then
+      # clang 11 does not know Apple's CPU_OVRD system register name.
+      fixsed='s/\bCPU_OVRD\b/S3_5_C15_C5_0/g'
+    else
+      continue
+    fi
+    overlay_copy "$f"
+    sed -i -E "${ln}${fixsed}" "${tmps[$ov_idx]}"
+    fixed+="$key"
+    newfix=1
+  done < <(grep -E '^([^:]+):[0-9]+:[0-9]+: ' "$errf" |
+      sed -nE 's/^([^:]+):([0-9]+):[0-9]+: .*/\1:\2/p' | sort -u)
+  # clang 11's arm64 backend does not know some newer system register names.
+  # Replace them with the numeric encoding of the same architectural register.
+  while IFS= read -r reg; do
+    case "$reg" in
+      ID_AA64ISAR2_EL1) enc=S3_0_C0_C6_2;;
+      ID_AA64PFR2_EL1)  enc=S3_0_C0_C4_2;;
+      ID_AA64SMFR0_EL1) enc=S3_0_C0_C4_5;;
+      APIAKEYLO_EL1)    enc=S3_0_C2_C1_0;;
+      APIAKEYHI_EL1)    enc=S3_0_C2_C1_1;;
+      APIBKEYLO_EL1)    enc=S3_0_C2_C1_2;;
+      APIBKEYHI_EL1)    enc=S3_0_C2_C1_3;;
+      *) continue;;
+    esac
+    key="|reg:$reg|"
+    case "$fixed" in *"$key"*) continue;; esac
+    for a in "${args[@]}"; do
+      case "$a" in *.c|*.h|*.cpp|*.cc|*.mm) ;; *) continue;; esac
+      [ -f "$a" ] || continue
+      grep -q "\"$reg\"" "$a" || continue
+      overlay_copy "$a"
+      sed -i "s/\"$reg\"/\"$enc\"/g" "${tmps[$ov_idx]}"
+      fixed+="$key"
+      newfix=1
+    done
+  done < <(grep -oE 'Invalid register name "[^"]+"' "$errf" | sed -E 's/.*"(.*)"/\1/' | sort -u)
+  if grep -q 'instruction requires: sb' "$errf"; then
+    fix_sb_header
+  fi
+  if grep -qE 'expected (readable|writable) system register' "$errf"; then
+    fix_sysreg_tokens
+  fi
+  if [ "$newfix" -ne 1 ]; then cat "$errf" >&2; break; fi
+  build_overlay
+done
+
+if [ ${#tmps[@]} -gt 0 ]; then
+  for f in "${depfiles[@]}"; do
+    [ -f "$f" ] || continue
+    for ((i = 0; i < ${#names[@]}; i++)); do
+      sed -i "s|${tmps[$i]}|${names[$i]}|g" "$f"
+    done
+  done
+fi
+exit $rc

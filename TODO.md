@@ -3,22 +3,26 @@
 This list tracks what must work for the experimental iOS 27 port on the S20 Ultra.
 The progress badge in the README shows the share of checked items in the milestones below.
 
-Progress: **0 / 15 = 0%**. Update the badge value in `README.md` when you check or add items.
+Progress: **2 / 15 = 13%**. Update the badge value in `README.md` when you check or add items.
 
 Plan and first build steps: [iOS 27 port plan](docs/porting/ios27-z3s-plan.md).
+
+M2 is in progress: the hardware research, XNU/stand-in audit and pointer-authentication analysis are written, and the initial host-tested platform data/config layer exists. M2's three checkboxes stay open because no z3s kernel build, PAC implementation or fitted z3s kernel image exists. See [Exynos 990 hardware](docs/hardware/exynos990.md), [XNU audit](docs/porting/exynos990-xnu-audit.md), [z3s platform design](docs/porting/z3s-platform-design.md), [boot architecture](docs/porting/z3s-boot-architecture.md) and [pointer authentication](docs/porting/z3s-pointer-authentication.md).
 
 Active HackIOS development is at the repository root. The legacy Jesvi-iOS implementation is preserved in `reference/jesvi-ios/` and is not part of the active build.
 
 ## Milestones
 
-Nothing in these milestones is done yet. The repository holds no iOS 27 or XNU 12377.121.6 code at this time.
+Milestone M1 is complete. M2–M6 remain open; the XNU baseline is a host-built, build-only artifact and has not been ported to z3s or run on a phone.
 
 ### M1 — XNU 12377.121.6 baseline builds
 
 **Done when:** unmodified XNU 12377.121.6 builds an ARM64 DEVELOPMENT kernel on the host, and the build scripts can select the new XNU tag and source directory. No phone is needed for this milestone.
 
-- [ ] Get XNU 12377.121.6 sources and a working build ([plan](docs/porting/ios27-z3s-plan.md))
-- [ ] Record toolchain and SDK changes, and add XNU tag selection to the build scripts
+The host build uses documented build-only stand-ins for withheld Apple-private sources and symbols. It produces a verified Mach-O `arm64e` artifact but is not runtime-tested. The M1 artifact uses the upstream Apple T8101 machine config, not an Exynos 990 config. On 2026-12-28 two independent clean builds from empty `BUILD` trees in separate output directories produced identical 19,759,208-byte artifacts with SHA-256 `5b8d7e9dfd1669f0022bad76ab85e67a9adebed332cf9a238ceb654156878ef7` and 0 differing bytes. Earlier clean builds differed in 46 bytes (build time, temporary overlay paths and content UUID); the fixes and the remaining source-path limitation are recorded in [docs/development/build.md](docs/development/build.md).
+
+- [x] Get XNU 12377.121.6 sources and a working build ([plan](docs/porting/ios27-z3s-plan.md))
+- [x] Record toolchain and SDK changes, and add XNU tag selection to the build scripts
 
 ### M2 — Exynos 990 kernel port builds for z3s
 

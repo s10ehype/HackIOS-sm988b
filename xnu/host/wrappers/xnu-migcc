@@ -1,0 +1,6 @@
+#!/bin/bash
+# MIGCC for XNU's mig preprocessor: use the same cross clang target as xnu-clang
+# but do not force-include the kernel compile compatibility headers (migcom
+# parses the preprocessed .defs output and rejects those extra declarations).
+export HACKIOS_SKIP_COMPAT=1
+exec "$(dirname "$0")/xnu-clang" "$@"

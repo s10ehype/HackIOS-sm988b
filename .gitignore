@@ -4,6 +4,9 @@
 # XNU source trees are fetched, never committed (xnu/build/fetch.sh)
 /xnu/source/
 
+# Linux host toolchain installed by xnu/build/setup-host.sh
+/xnu/toolchain/
+
 # Kernel build output
 /xnu/build/out/
 /out/

@@ -1,0 +1,23 @@
+#!/bin/bash
+# HackIOS stand-in for Apple's closed-source iig (DriverKit interface generator).
+# Headers: copied from the pre-generated headers in $XNU_IIG_HEADERS (the macOS SDK
+#   of the same XNU family).
+# Implementation: copied from $XNUDEPS/iig-impl/<name>.iig.cpp when present, else
+#   an empty translation unit. Missing symbols are filled in after the first link
+#   by xnu/host/gen-iig-stubs.py.
+XNUDEPS=${XNUDEPS:-$(cd "$(dirname "$0")/../deps" 2>/dev/null && pwd)}
+SDKH=${XNU_IIG_HEADERS:?XNU_IIG_HEADERS not set}
+def=""; hdr=""; impl=""
+while [ $# -gt 0 ]; do case "$1" in
+  --def) def="$2"; shift 2;; --header) hdr="$2"; shift 2;; --impl) impl="$2"; shift 2;;
+  --) break;; *) shift;; esac; done
+name="$(basename "$def" .iig)"
+src="$(find "$SDKH" -name "$name.h" -path '*DriverKit*' | head -1)"
+[ -z "$src" ] && src="$(find "$SDKH" -name "$name.h" | xargs grep -l 'iig(DriverKit' 2>/dev/null | head -1)"
+if [ -z "$src" ] && [ -n "$HACKIOS_ROOT" ] && [ -f "$HACKIOS_ROOT/xnu/host/iig-headers/$name.h" ]; then
+  src="$HACKIOS_ROOT/xnu/host/iig-headers/$name.h"
+fi
+if [ -z "$src" ]; then echo "iig shim: no pre-generated header for $name" >&2; exit 1; fi
+cp "$src" "$hdr"
+if [ -f "$XNUDEPS/iig-impl/$name.iig.cpp" ]; then cp "$XNUDEPS/iig-impl/$name.iig.cpp" "$impl"
+else echo "/* $name: no DriverKit implementation generated (iig shim) */" > "$impl"; fi
